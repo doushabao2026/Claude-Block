@@ -110,6 +110,23 @@ Claude-Block.exe version
 
 `status` 的退出码恒为 0；动作类命令有失败项时返回 1。
 
+### 切换时会关闭并重开浏览器
+
+Chrome / Edge 开着的时候改 `Preferences`，浏览器在退出时会用内存里的状态把它覆盖回去，所以顺序是：
+
+1. **优雅关闭**（`CloseMainWindow`，不是强杀——浏览器自己会把会话写盘）
+2. 改 `Local State` 的 `app_locale`，`Preferences` 的 `accept_languages` / `selected_languages`
+3. 写 HKLM 策略 `AcceptLanguages` / `ApplicationLocaleValue`（这一层能活过浏览器自我重写）
+4. 带 `--lang=<主语言> --accept-lang=<列表> --restore-last-session` 重新打开
+
+**会被关掉再重开**，标签页靠 `--restore-last-session` 恢复。不想被打断：
+
+```powershell
+Claude-Block.exe us --keep-browser     # 浏览器保持不动，那一步报 [WARN]
+```
+
+GUI 里对应「切换时自动重启浏览器」复选框，默认勾选。
+
 ### 卸载
 
 ```powershell

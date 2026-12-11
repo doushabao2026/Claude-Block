@@ -27,7 +27,7 @@ namespace ClaudeBlock
             _warn = warn;
         }
 
-        internal void Apply(Profile p)
+        internal void Apply(Profile p, bool restartBrowser)
         {
             Run("时区", p.TimeZoneId, delegate { SetTimeZone(p.TimeZoneId); return null; });
             Run("地区 (GeoID)", Geo.Name(p.GeoId) + " / " + p.GeoId, delegate { SetGeoId(p.GeoId); return null; });
@@ -35,7 +35,7 @@ namespace ClaudeBlock
             Run("语言优先级", p.FirstLanguage + " 置顶", delegate { SetLanguageOrder(p.FirstLanguage); return null; });
             Run("每周首日", p.FirstDayOfWeek, delegate { SetFirstDayOfWeek(p.FirstDayOfWeek); return null; });
             Run("界面语言缓存", p.UiLang, delegate { SetUiLanguageCache(p.UiLang); return null; });
-            Run("浏览器语言", p.AcceptLanguages, delegate { return SetBrowserLanguages(p.AcceptLanguages); });
+            Run("浏览器语言", p.AcceptLanguages, delegate { return SetBrowserLanguages(p.AcceptLanguages, restartBrowser); });
             Win32.BroadcastSettingChange();
         }
 
@@ -173,39 +173,49 @@ namespace ClaudeBlock
             internal string Name;
             internal string Process;
             internal string UserDataDir;
+            internal string Exe;
         }
 
         private static List<BrowserTarget> Browsers()
         {
             var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            var programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
             var list = new List<BrowserTarget>();
             list.Add(new BrowserTarget
             {
                 Name = "Chrome",
                 Process = "chrome",
-                UserDataDir = Path.Combine(local, @"Google\Chrome\User Data")
+                UserDataDir = Path.Combine(local, @"Google\Chrome\User Data"),
+                Exe = Path.Combine(programFiles, @"Google\Chrome\Application\chrome.exe")
             });
             list.Add(new BrowserTarget
             {
                 Name = "Edge",
                 Process = "msedge",
-                UserDataDir = Path.Combine(local, @"Microsoft\Edge\User Data")
+                UserDataDir = Path.Combine(local, @"Microsoft\Edge\User Data"),
+                Exe = Path.Combine(programFilesX86, @"Microsoft\Edge\Application\msedge.exe")
             });
             return list;
         }
 
         /// <summary>
-        /// Field-level substitution, never a JSON round-trip: re-serialising Local State
-        /// inflates the file several times over (URL-keyed integers and newline style).
+        /// Browser identity in three layers, same order as the PowerShell script this
+        /// replaces:
         ///
-        /// A running browser rewrites these files from memory when it closes, so a patch
-        /// would be lost; in that case nothing is written and the caller gets a note back
-        /// (WARN, not FAIL). If the value already matches, there is nothing to do at all.
+        ///   1. close the browser gracefully (it flushes Preferences itself; a hard kill
+        ///      leaves them locked or half-written and our patch gets overwritten);
+        ///   2. patch the profile files — never a JSON round-trip, see PatchField;
+        ///   3. write the HKLM policy values, which survive the browser rewriting its own
+        ///      profile, and relaunch with --lang so the UI language takes on first start.
+        ///
+        /// With restart = false the browser is left alone and the caller gets a note.
         /// </summary>
-        private static string SetBrowserLanguages(string accept)
+        private static string SetBrowserLanguages(string accept, bool restart)
         {
             var primary = accept.Split(',')[0];
             var skipped = new List<string>();
+            var relaunch = new List<BrowserTarget>();
 
             foreach (var b in Browsers())
             {
@@ -215,23 +225,96 @@ namespace ClaudeBlock
                 var prefs = Path.Combine(b.UserDataDir, @"Default\Preferences");
                 var localeNow = File.Exists(localState) ? ReadField(localState, "app_locale") : null;
                 var acceptNow = File.Exists(prefs) ? ReadField(prefs, "accept_languages") : null;
+                var running = Process.GetProcessesByName(b.Process);
 
-                if (Process.GetProcessesByName(b.Process).Length > 0)
+                if (running.Length > 0)
                 {
-                    // Running: only complain if the target value is not already in place.
                     if (string.Equals(localeNow, primary, StringComparison.OrdinalIgnoreCase)
-                        && string.Equals(acceptNow, accept, StringComparison.OrdinalIgnoreCase)) continue;
-                    skipped.Add(b.Name);
-                    continue;
+                        && string.Equals(acceptNow, accept, StringComparison.OrdinalIgnoreCase))
+                        continue;   // already what we want, leave it alone
+
+                    if (!restart)
+                    {
+                        skipped.Add(b.Name);
+                        continue;
+                    }
+                    if (!CloseBrowser(b, running))
+                    {
+                        skipped.Add(b.Name + "(没关掉，可能有对话框)");
+                        continue;
+                    }
+                    relaunch.Add(b);
                 }
 
-                if (File.Exists(localState)) PatchField(localState, "app_locale", primary);
-                if (File.Exists(prefs)) PatchField(prefs, "accept_languages", accept);
+                PatchFieldIfPresent(localState, "app_locale", primary);
+                PatchFieldIfPresent(prefs, "accept_languages", accept);
+                PatchFieldIfPresent(prefs, "selected_languages", accept);
             }
+
+            SetBrowserPolicy(accept, primary);
+
+            foreach (var b in relaunch) StartBrowser(b, accept);
 
             if (skipped.Count > 0)
                 return string.Join("/", skipped.ToArray()) + " 正在运行，已跳过；关掉浏览器后再点一次即可";
             return null;
+        }
+
+        /// <summary>
+        /// Graceful close only: the real browser process owns the window, children follow it.
+        /// Waits up to 20 s, matching the behaviour of the PowerShell original.
+        /// </summary>
+        private static bool CloseBrowser(BrowserTarget b, Process[] running)
+        {
+            foreach (var p in running)
+            {
+                if (p.MainWindowHandle == IntPtr.Zero) continue;
+                try { p.CloseMainWindow(); } catch { }
+            }
+
+            var deadline = DateTime.UtcNow.AddSeconds(20);
+            while (DateTime.UtcNow < deadline)
+            {
+                if (Process.GetProcessesByName(b.Process).Length == 0) return true;
+                System.Threading.Thread.Sleep(400);
+            }
+            return Process.GetProcessesByName(b.Process).Length == 0;
+        }
+
+        /// <summary>
+        /// --lang binds the UI language at process start; --accept-lang seeds the request
+        /// headers before the patched profile is read. --restore-last-session because we are
+        /// the ones who closed the user's windows.
+        /// </summary>
+        private static void StartBrowser(BrowserTarget b, string accept)
+        {
+            if (!File.Exists(b.Exe)) return;
+            var psi = new ProcessStartInfo(b.Exe);
+            psi.Arguments = "--lang=" + accept.Split(',')[0]
+                          + " --accept-lang=" + accept
+                          + " --restore-last-session";
+            psi.UseShellExecute = true;
+            try { Process.Start(psi); } catch { }
+        }
+
+        /// <summary>Policy keys live under HKLM and win over a self-rewritten profile.</summary>
+        private static void SetBrowserPolicy(string accept, string primary)
+        {
+            foreach (var sub in new[] { @"SOFTWARE\Policies\Google\Chrome", @"SOFTWARE\Policies\Microsoft\Edge" })
+            {
+                using (var k = Registry.LocalMachine.CreateSubKey(sub))
+                {
+                    if (k == null) continue;
+                    k.SetValue("AcceptLanguages", accept, RegistryValueKind.String);
+                    k.SetValue("ApplicationLocaleValue", primary, RegistryValueKind.String);
+                }
+            }
+        }
+
+        private static void PatchFieldIfPresent(string path, string jsonKey, string value)
+        {
+            if (!File.Exists(path)) return;
+            PatchField(path, jsonKey, value);
         }
 
         private static string ReadField(string path, string jsonKey)

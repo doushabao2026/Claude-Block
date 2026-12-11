@@ -22,7 +22,7 @@ namespace ClaudeBlock
 
     internal static class Engine
     {
-        internal const string Version = "1.0.1";
+        internal const string Version = "1.0.2";
 
         internal static string ExePath { get { return Assembly.GetExecutingAssembly().Location; } }
 
@@ -78,7 +78,7 @@ namespace ClaudeBlock
             internal bool Failed;
         }
 
-        internal static Result Execute(string cmd)
+        internal static Result Execute(string cmd, bool restartBrowser)
         {
             var r = new Result();
             Action<string> log = delegate(string x) { r.Lines.Add(x); };
@@ -92,13 +92,13 @@ namespace ClaudeBlock
             {
                 case "cn":
                     log("== 切到中国");
-                    new IdentityApplier(log, bad).Apply(Profile.Cn);
+                    new IdentityApplier(log, bad).Apply(Profile.Cn, restartBrowser);
                     Gate(log, bad, true);
                     break;
 
                 case "us":
                     log("== 切到美国");
-                    new IdentityApplier(log, bad).Apply(Profile.Us);
+                    new IdentityApplier(log, bad).Apply(Profile.Us, restartBrowser);
                     Gate(log, bad, false);
                     break;
 
@@ -158,7 +158,7 @@ namespace ClaudeBlock
         /// Child is a winexe, so its console output cannot reach us; it writes to a log file
         /// instead and we read that back.
         /// </summary>
-        internal static ElevatedResult RunElevated(string action)
+        internal static ElevatedResult RunElevated(string action, bool restartBrowser)
         {
             var result = new ElevatedResult();
             var logPath = Path.Combine(ClaudeGate.AppDataDir, "last-run.log");
@@ -166,7 +166,7 @@ namespace ClaudeBlock
             if (File.Exists(logPath)) File.Delete(logPath);
 
             var psi = new ProcessStartInfo(ExePath);
-            psi.Arguments = action + " --log \"" + logPath + "\"";
+            psi.Arguments = action + (restartBrowser ? "" : " --keep-browser") + " --log \"" + logPath + "\"";
             psi.Verb = "runas";
             psi.UseShellExecute = true;
             psi.WindowStyle = ProcessWindowStyle.Hidden;

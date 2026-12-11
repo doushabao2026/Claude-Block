@@ -11,6 +11,7 @@ namespace ClaudeBlock
         private readonly Label _status;
         private readonly TextBox _log;
         private readonly Label _footer;
+        private readonly CheckBox _restartBrowser;
         private readonly List<Button> _buttons = new List<Button>();
         private bool _busy;
 
@@ -73,9 +74,10 @@ namespace ClaudeBlock
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 2,
+                RowCount = 3,
                 Margin = new Padding(0)
             };
+            center.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             center.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             center.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
             root.Controls.Add(center, 0, 2);
@@ -103,6 +105,15 @@ namespace ClaudeBlock
             buttonRow.Controls.Add(unblockOnly);
             buttonRow.Controls.Add(refresh);
 
+            _restartBrowser = new CheckBox
+            {
+                Text = "切换时自动重启浏览器，让语言立即生效（会先关闭再按原会话重开）",
+                Checked = true,
+                AutoSize = true,
+                Margin = new Padding(0, 2, 0, 8)
+            };
+            center.Controls.Add(_restartBrowser, 0, 1);
+
             var logBox = new GroupBox
             {
                 Text = "日志",
@@ -121,7 +132,7 @@ namespace ClaudeBlock
                 WordWrap = false
             };
             logBox.Controls.Add(_log);
-            center.Controls.Add(logBox, 0, 1);
+            center.Controls.Add(logBox, 0, 2);
 
             _footer = new Label
             {
@@ -190,17 +201,18 @@ namespace ClaudeBlock
             SetBusy(true);
             AppendLog(string.Empty);
             AppendLog("──────── " + action + " ────────");
+            var restartBrowser = _restartBrowser.Checked;
             try
             {
                 if (Engine.IsAdmin())
                 {
-                    var r = await Task.Run(delegate { return Engine.Execute(action); });
+                    var r = await Task.Run(delegate { return Engine.Execute(action, restartBrowser); });
                     foreach (var l in r.Lines) AppendLog(l);
                     AppendLog("exit=" + (r.Failed ? 1 : 0));
                 }
                 else
                 {
-                    var r = await Task.Run(delegate { return Engine.RunElevated(action); });
+                    var r = await Task.Run(delegate { return Engine.RunElevated(action, restartBrowser); });
                     foreach (var l in r.Lines) AppendLog(l);
                     AppendLog("exit=" + r.ExitCode);
                 }

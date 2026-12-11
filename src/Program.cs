@@ -17,11 +17,17 @@ namespace ClaudeBlock
 
             string logPath = null;
             string cmd = null;
+            bool restartBrowser = true;
             for (int i = 0; i < args.Length; i++)
             {
                 if (string.Equals(args[i], "--log", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                 {
                     logPath = args[++i];
+                    continue;
+                }
+                if (string.Equals(args[i], "--keep-browser", StringComparison.OrdinalIgnoreCase))
+                {
+                    restartBrowser = false;
                     continue;
                 }
                 if (cmd == null) cmd = args[i].ToLowerInvariant();
@@ -41,7 +47,7 @@ namespace ClaudeBlock
             int previousCodePage = Win32.UseUtf8Console();
             try
             {
-                return Dispatch(cmd, logPath);
+                return Dispatch(cmd, logPath, restartBrowser);
             }
             finally
             {
@@ -58,7 +64,7 @@ namespace ClaudeBlock
             return 0;
         }
 
-        private static int Dispatch(string cmd, string logPath)
+        private static int Dispatch(string cmd, string logPath, bool restartBrowser)
         {
             switch (cmd)
             {
@@ -82,7 +88,7 @@ namespace ClaudeBlock
                 case "us":
                 case "block":
                 case "unblock":
-                    return RunAction(cmd, logPath);
+                    return RunAction(cmd, logPath, restartBrowser);
 
                 default:
                     Console.Error.WriteLine("未知命令: " + cmd);
@@ -131,20 +137,20 @@ namespace ClaudeBlock
             return 0;
         }
 
-        private static int RunAction(string cmd, string logPath)
+        private static int RunAction(string cmd, string logPath, bool restartBrowser)
         {
             List<string> lines;
             int exit;
 
             if (Engine.IsAdmin())
             {
-                var r = Engine.Execute(cmd);
+                var r = Engine.Execute(cmd, restartBrowser);
                 lines = r.Lines;
                 exit = r.Failed ? 1 : 0;
             }
             else
             {
-                var elevated = Engine.RunElevated(cmd);
+                var elevated = Engine.RunElevated(cmd, restartBrowser);
                 lines = elevated.Lines;
                 exit = elevated.ExitCode;
             }
