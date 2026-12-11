@@ -29,22 +29,27 @@ namespace ClaudeBlock
 
         internal void Apply(Profile p)
         {
-            Run("时区", p.TimeZoneId, delegate { SetTimeZone(p.TimeZoneId); });
-            Run("地区 (GeoID)", Geo.Name(p.GeoId) + " / " + p.GeoId, delegate { SetGeoId(p.GeoId); });
-            Run("语言 (LocaleName)", p.Culture, delegate { SetLocaleName(p.Culture); });
-            Run("语言优先级", p.FirstLanguage + " 置顶", delegate { SetLanguageOrder(p.FirstLanguage); });
-            Run("每周首日", p.FirstDayOfWeek, delegate { SetFirstDayOfWeek(p.FirstDayOfWeek); });
-            Run("界面语言缓存", p.UiLang, delegate { SetUiLanguageCache(p.UiLang); });
-            Run("浏览器语言", p.AcceptLanguages, delegate { SetBrowserLanguages(p.AcceptLanguages); });
+            Run("时区", p.TimeZoneId, delegate { SetTimeZone(p.TimeZoneId); return null; });
+            Run("地区 (GeoID)", Geo.Name(p.GeoId) + " / " + p.GeoId, delegate { SetGeoId(p.GeoId); return null; });
+            Run("语言 (LocaleName)", p.Culture, delegate { SetLocaleName(p.Culture); return null; });
+            Run("语言优先级", p.FirstLanguage + " 置顶", delegate { SetLanguageOrder(p.FirstLanguage); return null; });
+            Run("每周首日", p.FirstDayOfWeek, delegate { SetFirstDayOfWeek(p.FirstDayOfWeek); return null; });
+            Run("界面语言缓存", p.UiLang, delegate { SetUiLanguageCache(p.UiLang); return null; });
+            Run("浏览器语言", p.AcceptLanguages, delegate { return SetBrowserLanguages(p.AcceptLanguages); });
             Win32.BroadcastSettingChange();
         }
 
-        private void Run(string title, string detail, Action body)
+        /// <summary>
+        /// A step returns null for a clean pass, or a note when it did the safe thing but the
+        /// outcome deserves a [WARN] rather than a [FAIL] (e.g. a browser was running).
+        /// </summary>
+        private void Run(string title, string detail, Func<string> body)
         {
             try
             {
-                body();
-                _log("[OK]   " + title + "  ->  " + detail);
+                var note = body();
+                if (string.IsNullOrEmpty(note)) _log("[OK]   " + title + "  ->  " + detail);
+                else _warn("[WARN] " + title + "  ::  " + note);
             }
             catch (Exception ex)
             {
@@ -192,8 +197,12 @@ namespace ClaudeBlock
         /// <summary>
         /// Field-level substitution, never a JSON round-trip: re-serialising Local State
         /// inflates the file several times over (URL-keyed integers and newline style).
+        ///
+        /// A running browser rewrites these files from memory when it closes, so a patch
+        /// would be lost; in that case nothing is written and the caller gets a note back
+        /// (WARN, not FAIL). If the value already matches, there is nothing to do at all.
         /// </summary>
-        private static void SetBrowserLanguages(string accept)
+        private static string SetBrowserLanguages(string accept)
         {
             var primary = accept.Split(',')[0];
             var skipped = new List<string>();
@@ -201,24 +210,39 @@ namespace ClaudeBlock
             foreach (var b in Browsers())
             {
                 if (!Directory.Exists(b.UserDataDir)) continue;
+
+                var localState = Path.Combine(b.UserDataDir, "Local State");
+                var prefs = Path.Combine(b.UserDataDir, @"Default\Preferences");
+                var localeNow = File.Exists(localState) ? ReadField(localState, "app_locale") : null;
+                var acceptNow = File.Exists(prefs) ? ReadField(prefs, "accept_languages") : null;
+
                 if (Process.GetProcessesByName(b.Process).Length > 0)
                 {
+                    // Running: only complain if the target value is not already in place.
+                    if (string.Equals(localeNow, primary, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(acceptNow, accept, StringComparison.OrdinalIgnoreCase)) continue;
                     skipped.Add(b.Name);
                     continue;
                 }
 
-                var localState = Path.Combine(b.UserDataDir, "Local State");
-                if (File.Exists(localState))
-                    PatchField(localState, "app_locale", primary);
-
-                var prefs = Path.Combine(b.UserDataDir, @"Default\Preferences");
-                if (File.Exists(prefs))
-                    PatchField(prefs, "accept_languages", accept);
+                if (File.Exists(localState)) PatchField(localState, "app_locale", primary);
+                if (File.Exists(prefs)) PatchField(prefs, "accept_languages", accept);
             }
 
             if (skipped.Count > 0)
-                throw new InvalidOperationException(
-                    string.Join("/", skipped.ToArray()) + " 正在运行，已跳过；关掉浏览器后再点一次即可");
+                return string.Join("/", skipped.ToArray()) + " 正在运行，已跳过；关掉浏览器后再点一次即可";
+            return null;
+        }
+
+        private static string ReadField(string path, string jsonKey)
+        {
+            try
+            {
+                var text = File.ReadAllText(path, new UTF8Encoding(false));
+                var m = Regex.Match(text, "\"" + Regex.Escape(jsonKey) + "\"\\s*:\\s*\"([^\"]*)\"");
+                return m.Success ? m.Groups[1].Value : null;
+            }
+            catch { return null; }
         }
 
         private static void PatchField(string path, string jsonKey, string value)

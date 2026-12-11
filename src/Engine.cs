@@ -22,7 +22,7 @@ namespace ClaudeBlock
 
     internal static class Engine
     {
-        internal const string Version = "1.0.0";
+        internal const string Version = "1.0.1";
 
         internal static string ExePath { get { return Assembly.GetExecutingAssembly().Location; } }
 
