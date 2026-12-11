@@ -1,0 +1,9 @@
+# build output
+dist/
+
+# Visual Studio / user state
+*.user
+*.suo
+.vs/
+obj/
+bin/

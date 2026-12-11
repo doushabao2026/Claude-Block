@@ -1,0 +1,8 @@
+# Shell scripts must stay LF or the shebang breaks inside WSL.
+*.sh text eol=lf
+
+# PowerShell wants CRLF on Windows, and build.ps1 is the only entry point.
+*.ps1 text eol=crlf
+
+*.cs   text
+*.md   text eol=lf
