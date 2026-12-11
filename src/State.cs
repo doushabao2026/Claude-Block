@@ -13,6 +13,8 @@ namespace ClaudeBlock
         public string TimeZoneId;
         public int GeoId;
         public string Culture;
+        public string Lcid;        // HKCU ...\International\Locale, 8 hex digits
+        public string SLanguage;   // HKCU ...\International\sLanguage
         public string UiLang;
         public string FirstLanguage;
         public string FirstDayOfWeek;
@@ -25,6 +27,8 @@ namespace ClaudeBlock
             TimeZoneId = "China Standard Time",
             GeoId = 45,
             Culture = "zh-CN",
+            Lcid = "00000804",
+            SLanguage = "CHS",
             UiLang = "zh-CN",
             FirstLanguage = "zh-Hans-CN",
             FirstDayOfWeek = "1",
@@ -38,6 +42,8 @@ namespace ClaudeBlock
             TimeZoneId = "Pacific Standard Time",
             GeoId = 244,
             Culture = "en-US",
+            Lcid = "00000409",
+            SLanguage = "ENU",
             UiLang = "en-US",
             FirstLanguage = "en-US",
             FirstDayOfWeek = "0",

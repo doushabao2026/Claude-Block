@@ -31,7 +31,8 @@ namespace ClaudeBlock
         {
             Run("时区", p.TimeZoneId, delegate { SetTimeZone(p.TimeZoneId); return null; });
             Run("地区 (GeoID)", Geo.Name(p.GeoId) + " / " + p.GeoId, delegate { SetGeoId(p.GeoId); return null; });
-            Run("语言 (LocaleName)", p.Culture, delegate { SetLocaleName(p.Culture); return null; });
+            Run("语言 (Locale)", p.Culture + "  LCID " + p.Lcid + "  " + p.SLanguage,
+                delegate { SetLocale(p); return null; });
             Run("语言优先级", p.FirstLanguage + " 置顶", delegate { SetLanguageOrder(p.FirstLanguage); return null; });
             Run("每周首日", p.FirstDayOfWeek, delegate { SetFirstDayOfWeek(p.FirstDayOfWeek); return null; });
             Run("界面语言缓存", p.UiLang, delegate { SetUiLanguageCache(p.UiLang); return null; });
@@ -98,16 +99,44 @@ namespace ClaudeBlock
 
         // ---------------------------------------------------------------- locale
 
-        private static void SetLocaleName(string culture)
+        /// <summary>
+        /// LocaleName alone is not an identity switch. Non-Unicode software asks the OS for
+        /// the default LCID (HKCU ...\International\Locale) and for sLanguage, and an
+        /// installer that reads en-US there while the profile says zh-CN ends up decoding
+        /// GBK resources as CP1252. All three values have to move together.
+        /// </summary>
+        private static void SetLocale(Profile p)
         {
             using (var k = Registry.CurrentUser.CreateSubKey(@"Control Panel\International"))
             {
                 if (k == null) throw new InvalidOperationException("cannot open International key");
-                k.SetValue("LocaleName", culture, RegistryValueKind.String);
+                k.SetValue("LocaleName", p.Culture, RegistryValueKind.String);
+                k.SetValue("Locale", p.Lcid, RegistryValueKind.String);
+                k.SetValue("sLanguage", p.SLanguage, RegistryValueKind.String);
             }
-            var read = RegistryProbe.GetLocaleName();
-            if (!string.Equals(read, culture, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("wanted " + culture + " got " + read);
+
+            var name = RegistryProbe.GetLocaleName();
+            var lcid = ReadIntl("Locale");
+            var lang = ReadIntl("sLanguage");
+            if (!string.Equals(name, p.Culture, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(lcid, p.Lcid, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(lang, p.SLanguage, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(
+                    "wanted " + p.Culture + "/" + p.Lcid + "/" + p.SLanguage
+                    + " got " + name + "/" + lcid + "/" + lang);
+        }
+
+        private static string ReadIntl(string valueName)
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(@"Control Panel\International"))
+                {
+                    if (k == null) return "";
+                    return Convert.ToString(k.GetValue(valueName), CultureInfo.InvariantCulture) ?? "";
+                }
+            }
+            catch { return ""; }
         }
 
         /// <summary>
